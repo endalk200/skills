@@ -27,9 +27,9 @@ Communication to and from subagents should be sparse. Communicate primarily thro
 4. Start one **implementer subagent** per frontier ticket, each in its own worktree on its own branch. Each implementer subagent:
    - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
    - reads the `tdd` skill completely and applies it to build the ticket;
-   - merges the integration branch tip into its own branch before reporting done.
+   - rebases its branch onto the integration branch tip before reporting done.
 
-5. When an **implementer subagent** completes, merge its branch into the integration branch with a **merger subagent**.
+5. When an **implementer subagent** completes, a **merger subagent** rebases its branch onto the integration branch tip, resolves any conflicts there, runs the checks the conflicts touch, and fast-forwards the integration branch to it (`git merge --ff-only`). The integration branch stays linear, with no merge commits, so its pull request merges by rebase as well as by squash or merge commit.
 
 6. If the merge changes the **frontier**, start **implementer subagents** for the newly ready tickets.
 
