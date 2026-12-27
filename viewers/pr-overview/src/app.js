@@ -2,7 +2,7 @@ import { allItems, fileId, itemsOf, notesOf, openCode, partId } from "./code.js"
 import { diagramNode, redrawDiagrams } from "./diagrams.js"
 import { counts, enlarge, h, inline, plural, prose } from "./dom.js"
 import { overviewPage } from "./overview.js"
-import { LEVELS, byPath, choose, files, groupOf, groups, isRead, readCount, setRead, totals, unitAt, units, view } from "./review.js"
+import { LEVELS, byPath, choose, files, groupOf, groups, isRead, readCount, setRead, spacingLines, toRead, unitAt, units, view } from "./review.js"
 
 const app = document.getElementById("app")
 const rail = h("nav", { "aria-label": "Parts of the change" })
@@ -33,7 +33,7 @@ const renderRail = () => {
   rail.replaceChildren(
     railRow("overview", h("span", { class: "number" }, "≡"), "Overview", `${readCount()} of ${plural(groups.length, "group")} read`),
     h("div", { class: "rail-groups" }, rows),
-    railRow("files", h("span", { class: "number" }, "±"), "All files", [`${plural(files.length, "file")} `, counts(totals)]),
+    railRow("files", h("span", { class: "number" }, "±"), "All files", [`${plural(files.length, "file")} `, counts(toRead)]),
     h("div", { class: "settings" }, h("button", { class: "small", onclick: toggleTheme }, view.theme === "dark" ? "Light theme" : "Dark theme"), h("button", { class: "small", onclick: showKeys }, "Shortcuts")),
   )
   rail.scrollTop = top
@@ -64,6 +64,7 @@ const codeBar = (group) => {
     toggle("Split", "Two columns (U)", () => view.layout === "split", () => setView({ layout: "split" })),
     toggle("Wrap", "Wrap long lines (W)", () => view.wrap, () => setView({ wrap: !view.wrap })),
     toggle("Word diff", "Mark the words that changed inside a line (D)", () => view.words, () => setView({ words: !view.words })),
+    ...(spacingLines > 0 ? [toggle("Hide spacing", "Hide lines that only changed in spacing, such as their indentation (S)", () => view.hideSpacing, () => toggleSpacing())] : []),
   ]
   const fold = h("button", { title: "Fold or show every file (X)", onclick: () => {
     folded = !folded
@@ -99,6 +100,11 @@ const codeBar = (group) => {
 const setView = (changes) => {
   choose(changes)
   open?.refresh?.()
+  bar?.update()
+}
+const toggleSpacing = () => {
+  choose({ hideSpacing: !view.hideSpacing })
+  open?.respace?.()
   bar?.update()
 }
 const toggleRail = () => {
@@ -190,6 +196,7 @@ const KEYS = [
   ["U", "Unified or split", { u: () => setView({ layout: view.layout === "split" ? "unified" : "split" }) }],
   ["W", "Wrap long lines", { w: () => setView({ wrap: !view.wrap }) }],
   ["D", "Mark changed words", { d: () => setView({ words: !view.words }) }],
+  ...(spacingLines > 0 ? [["S", "Hide or show spacing changes", { s: () => toggleSpacing() }]] : []),
   ["X", "Fold or show every file", { x: () => bar?.fold() }],
   ["[", "Show or hide the list of groups", { "[": () => toggleRail() }],
   ["T", "Light or dark", { t: () => toggleTheme() }],

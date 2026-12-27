@@ -10,18 +10,24 @@ export const LEVELS = {
   skim: { name: "Skim", short: "to skim" },
 }
 export const ASKS = { decide: "Decide", check: "Check", know: "Know" }
+// In the order in which the page shows them.
+export const ANSWERS = { missing: "Missing", partly: "Partly", extra: "Not asked for", done: "Done", elsewhere: "Not in this one" }
 export const VERDICTS = { confirmed: "Confirmed", partly: "Partly", contradicted: "Contradicted", unverified: "Not verified" }
 
+/** What is left to read of a hunk. Lines that only changed in spacing are not. */
+export const counted = (hunk) => ({ additions: (hunk.spacing ?? hunk).additions, deletions: (hunk.spacing ?? hunk).deletions })
 export const byPath = new Map(files.map((file) => [file.path, file]))
 export const units = new Map()
 for (const file of files) {
   if (file.hunks.length === 0) units.set(file.id, { file, additions: 0, deletions: 0 })
-  for (const hunk of file.hunks) units.set(hunk.id, { file, hunk, additions: hunk.additions, deletions: hunk.deletions })
+  for (const hunk of file.hunks) units.set(hunk.id, { file, hunk, ...counted(hunk) })
 }
 export const sum = (rows) =>
   rows.reduce((t, r) => ({ additions: t.additions + r.additions, deletions: t.deletions + r.deletions }), { additions: 0, deletions: 0 })
 export const linesIn = ({ additions, deletions }) => additions + deletions
 export const totals = sum(files)
+export const toRead = sum([...units.values()])
+export const spacingLines = linesIn(totals) - linesIn(toRead)
 
 export const groups = review.groups.map((group, index) => {
   const rows = group.parts.flatMap((part) => part.units.map((id) => units.get(id)))
@@ -59,7 +65,7 @@ const store = (key, fallback) => {
   }
 }
 const read = store(`pr-overview:${request.url}@${request.headSha}`, {})
-const chosen = store("pr-overview:view", { rail: true, wrap: true, words: true })
+const chosen = store("pr-overview:view", { rail: true, wrap: true, words: true, hideSpacing: true })
 export const view = chosen.value
 view.theme ??= matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
 export const choose = (changes) => {

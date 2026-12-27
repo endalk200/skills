@@ -54,6 +54,11 @@ const checkAnchor = (at, place) => {
 need(review.title, "title")
 need(review.summary, "summary")
 need(review.description, "description")
+if (review.background !== undefined) need(review.background, "background")
+for (const [name, text] of Object.entries(review.danger ?? {})) {
+  oneOf(name, ["door", "blastRadius", "notice", "deploy"], "A name in danger")
+  need(text, `danger.${name}`)
+}
 const diagrams = []
 const checkDiagram = (diagram, place) => {
   need(diagram.title, `${place}.title`)
@@ -71,6 +76,14 @@ list(review.attention, "attention").forEach((item, i) => {
 list(review.behavior, "behavior").forEach((row, i) => {
   need(row.before, `behavior[${i}].before`)
   need(row.after, `behavior[${i}].after`)
+})
+list(review.asked, "asked").forEach((row, i) => {
+  const place = `asked[${i}]`
+  need(row.what, `${place}.what`)
+  oneOf(row.verdict, ["done", "partly", "missing", "extra", "elsewhere"], `${place}.verdict`)
+  need(row.evidence, `${place}.evidence`)
+  if (row.at) checkAnchor(row.at, place)
+  else if (["done", "extra"].includes(row.verdict)) problems.push(`${place}.at is missing, and something that was built needs the lines that show it`)
 })
 list(review.claims, "claims").forEach((claim, i) => {
   const place = `claims[${i}]`
@@ -183,4 +196,5 @@ for (const file of mediaFiles) await cp(join(work, file), join(output, file))
 // The page contains the diff and the changed files, so a secret in them becomes public with it.
 const SECRET = /AKIA[0-9A-Z]{16}|gh[pousr]_\w{30,}|glpat-[\w-]{20}|sk-[\w-]{20,}|xox[abprs]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY/
 for (const file of files) if (SECRET.test(file.content ?? "") || file.hunks.some((hunk) => SECRET.test(hunk.text))) console.warn(`Possible secret in ${file.path}`)
+if (request.issues?.length > 0 && !review.asked?.length) console.warn(`The request names ${request.issues.map(({ name }) => name).join(", ")}, but "asked" is empty. Leave it so only when issues.txt says nothing about this change.`)
 console.log(`${groups.length} groups hold all ${hunkFile.size} hunks. Every anchor is in the diff.\n${join(output, "index.html")} (${(html.length / 1e6).toFixed(1)} MB${mediaFiles.size > 0 ? `, and ${mediaFiles.size} pictures or videos` : ""})`)
