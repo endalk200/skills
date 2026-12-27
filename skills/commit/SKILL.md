@@ -117,19 +117,8 @@ After committing:
 
 ## Message Selection
 
-Choose the message from the actual diff, not from the user's phrasing alone.
-
-Use this decision process:
-
-1. If the diff is documentation only, use `docs`.
-2. If the diff is tests only, use `test`.
-3. If the diff changes build tooling, package metadata, lockfiles, or dependencies, use `build` unless it is purely CI.
-4. If the diff changes CI files or automation workflows, use `ci`.
-5. If the diff fixes incorrect behavior, use `fix`.
-6. If the diff adds a new capability, use `feat`.
-7. If the diff restructures code without behavior change, use `refactor`.
-8. If the diff improves runtime performance, use `perf`.
-9. If none apply and the work is maintenance, use `chore`.
+Choose the message from the actual diff, not from the user's phrasing alone. Pick the type by what the change does, as described in Types.
+Files that come along with a change, such as a lockfile or a new dependency, don't decide its type: a feature that adds a dependency is `feat`.
 
 If multiple unrelated changes are present, ask whether to split them into separate commits unless the user already specified grouping.
 
