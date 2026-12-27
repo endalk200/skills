@@ -1,0 +1,13 @@
+{
+  "name": "pr-overview-viewer",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "node build-viewer.mjs" },
+  "devDependencies": {
+    "@pierre/diffs": "1.7.3",
+    "@pierre/theme": "2.1.0",
+    "esbuild": "^0.25.0",
+    "marked": "^16.0.0",
+    "mermaid": "13.0.0"
+  }
+}

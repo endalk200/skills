@@ -4,7 +4,7 @@ This repository contains agent skills I use in my daily work. Some are original;
 
 ## Skills
 
-The collection currently contains 33 published skills under [`skills/`](skills/).
+The collection currently contains 34 published skills under [`skills/`](skills/).
 
 A common delivery workflow is:
 
@@ -44,6 +44,7 @@ Claude Code users should note that manual-only frontmatter is supported for regu
 | [`improve-codebase-architecture`](skills/improve-codebase-architecture/SKILL.md) | Find deepening opportunities and present them in a visual architecture report.                                     | Manual          |
 | [`investigate-library-upgrade`](skills/investigate-library-upgrade/SKILL.md)     | Trace an upgrade's upstream changes to repository usage before implementation.                                     | Manual          |
 | [`maintain-verification`](skills/maintain-verification/SKILL.md)                 | Audit the verification runbook and feature map against source and the running app, then ship fixes.                | Manual          |
+| [`pr-overview`](skills/pr-overview/SKILL.md)                                     | Turn a pull or merge request into a page that a human can review from the top down.                                | Manual          |
 | [`prototype`](skills/prototype/SKILL.md)                                         | Build shareable logic or UI prototypes that answer a focused design question.                                      | Model or manual |
 | [`research`](skills/research/SKILL.md)                                           | Investigate a question through primary sources and save cited findings in the repository.                          | Model or manual |
 | [`retro`](skills/retro/SKILL.md)                                                 | Review a coding session and suggest improvements to the agent environment.                                         | Manual          |
@@ -61,6 +62,10 @@ Claude Code users should note that manual-only frontmatter is supported for regu
 | [`wayfinder`](skills/wayfinder/SKILL.md)                                         | Navigate large uncertain efforts through a shared map of decision tickets.                                         | Manual          |
 | [`wizard`](skills/wizard/SKILL.md)                                               | Generate an interactive bash wizard for setup steps only a human can perform.                                      | Model or manual |
 | [`writing-for-agents`](skills/writing-for-agents/SKILL.md)                       | Write predictable skills, agent instructions, and documents reached by context pointers.                           | Model or manual |
+
+## Viewers
+
+A skill that ships a built page keeps the source of that page in [`viewers/`](viewers/), so that installing the skill copies only the build. [`viewers/pr-overview`](viewers/pr-overview/) builds `skills/pr-overview/viewer`.
 
 ## Validation
 

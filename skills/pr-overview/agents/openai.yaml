@@ -1,0 +1,5 @@
+interface:
+  display_name: "PR Overview"
+  short_description: "Turn a pull request into a page to review from the top down"
+policy:
+  allow_implicit_invocation: false
