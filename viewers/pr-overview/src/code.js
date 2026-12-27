@@ -3,8 +3,8 @@ import { getOrCreateWorkerPoolSingleton } from "@pierre/diffs/worker"
 import pierreDark from "@pierre/theme/pierre-dark"
 import pierreLight from "@pierre/theme/pierre-light"
 import { counts, h, inline, link, plural, prose } from "./dom.js"
-import { excerpt, oldContent, parsePatch } from "./patch.js"
-import { ASKS, attention, files, grammars, groupOf, hunkAt, languages, request, sum, unitAt, units, view, workerSource } from "./review.js"
+import { excerpt, isAt, oldContent, parsePatch, visibleHunks } from "./patch.js"
+import { ASKS, attention, counted, files, grammars, groupOf, hunkAt, languages, linesIn, request, sum, unitAt, units, view, workerSource } from "./review.js"
 
 for (const theme of [pierreDark, pierreLight]) registerCustomTheme(theme.name, async () => ({ default: theme }))
 for (const [name, parts] of Object.entries(languages)) {
@@ -40,33 +40,39 @@ const HEADING_CSS = `
 
 const noteNode = (note) => {
   if (note.part) return h("div", { class: "part-text" }, prose(note.part.description))
-  if (note.empty) return h("div", { class: "part-text quiet" }, "No text changes: this file is binary, was only renamed, or changed its mode.")
+  if (note.empty) return h("div", { class: "part-text quiet" }, note.empty)
   return h("div", { class: "note" },
     h("div", { class: "note-head" }, h("span", { class: `ask ${note.ask ?? "note"}` }, note.ask ? ASKS[note.ask] : "Note"), note.title && inline(note.title, "strong")),
     prose(note.body),
   )
 }
 
-const annotate = (file, hunks, notes) => {
+const annotate = (file, hunks, notes, isVisible) => {
   const wanted = new Set(hunks)
   const rows = notes
     .filter(({ at }) => at.file === file.path && (at.line === undefined || wanted.has(hunkAt(at))))
     .map((note) => ({ side: note.at.side === "old" ? "deletions" : "additions", lineNumber: note.at.line === undefined ? 0 : (note.at.end ?? note.at.line), metadata: note }))
-  return hunks.length === 0 ? [...rows, { side: "additions", lineNumber: 0, metadata: { empty: true } }] : rows
+  if (isVisible) return rows
+  const empty = hunks.length === 0 ? "No text changes: this file is binary, was only renamed, or changed its mode." : "Only the spacing changed here."
+  return [...rows, { side: "additions", lineNumber: 0, metadata: { empty } }]
 }
 
 /** One scroller with any number of files, of which only the visible ones exist in the page. */
 export const openCode = ({ root, items: wanted, intro, outro, onMove }) => {
   const entries = new Map()
   const sources = new WeakMap()
-  const make = (id, { file, hunks, notes, heading }, version = 0) => {
+  const hides = (entry) => view.hideSpacing && !entry.spaced
+  const make = (id, entry, version = 0) => {
+    const { file, hunks, notes, heading } = entry
     if (heading) {
       const annotations = [{ lineNumber: 0, metadata: { part: heading } }]
       return { id, type: "file", version, file: { name: `${id}.txt`, contents: "", lang: "text" }, annotations }
     }
-    const fileDiff = parsePatch(file, hunks, `${id}:${hunks.length}`)
+    const anchors = notes.filter(({ at }) => at.file === file.path && at.line !== undefined)
+    const visible = visibleHunks(hunks, hides(entry), (hunk, row) => anchors.some(({ at }) => hunkAt(at) === hunk && isAt(row, at)))
+    const fileDiff = parsePatch(file, visible, `${id}:${hunks.length}:${hides(entry)}`)
     sources.set(fileDiff, id)
-    return { id, type: "diff", version, fileDiff, annotations: annotate(file, hunks, notes) }
+    return { id, type: "diff", version, fileDiff, annotations: annotate(file, hunks, notes, visible.length > 0) }
   }
   const items = wanted.map((entry) => {
     entries.set(entry.id, entry)
@@ -76,26 +82,27 @@ export const openCode = ({ root, items: wanted, intro, outro, onMove }) => {
     const item = scroller.getItem(id)
     scroller.updateItem({ ...item, ...changes, version: (item.version ?? 0) + 1 })
   }
-  const showWholeFile = (id) => {
-    const entry = entries.get(id)
-    entry.hunks = entry.file.hunks
-    entry.whole = true
-    const { fileDiff, annotations } = make(id, entry)
+  const change = (id, changes) => {
+    const { fileDiff, annotations } = make(id, Object.assign(entries.get(id), changes))
     replace(id, { fileDiff, annotations, collapsed: false })
   }
+  const showWholeFile = (id) => change(id, { hunks: entries.get(id).file.hunks })
   const toggle = (id) => replace(id, { collapsed: !scroller.getItem(id).collapsed })
 
   const headerNode = (item) => {
     const { file, hunks, heading } = entries.get(item.id)
+    const hidden = hides(entries.get(item.id))
     if (heading) return h("div", { class: "part-title" }, h("h2", {}, heading.title))
     const slash = file.path.lastIndexOf("/") + 1
     const missing = file.hunks.length - hunks.length
+    const spacing = linesIn(sum(hunks)) - linesIn(sum(hunks.map(counted)))
     return h("div", { class: "file-title" },
       h("button", { class: "fold", "aria-expanded": String(!item.collapsed), "aria-label": item.collapsed ? "Show this file" : "Fold this file", onclick: () => toggle(item.id) }),
       h("span", { class: "path", title: file.from ? `${file.from} → ${file.path}` : file.path }, h("span", { class: "folder" }, file.path.slice(0, slash)), h("b", {}, file.path.slice(slash))),
       file.status !== "modified" && h("span", { class: "tag" }, file.status),
       missing > 0 && h("button", { class: "small", title: "The other changes in this file belong to another part", onclick: () => showWholeFile(item.id) }, `Show ${plural(missing, "more change")}`),
-      counts(sum(hunks)),
+      hidden && spacing > 0 && h("button", { class: "small", title: "These lines only changed in spacing, such as their indentation", onclick: () => change(item.id, { spaced: true }) }, `Show ${plural(spacing, "spacing change")}`),
+      counts(sum(hidden ? hunks.map(counted) : hunks)),
       link(file.link, request.forge === "github" ? "GitHub" : "GitLab"),
     )
   }
@@ -177,6 +184,18 @@ export const openCode = ({ root, items: wanted, intro, outro, onMove }) => {
       scroller.render()
     },
     find: () => scroller.openSearch({ scope: "all" }),
+    /** Hiding or showing spacing changes makes other diffs of the same files, so the reader is put back at the same file. */
+    respace: () => {
+      const here = diffs[Math.max(0, passed(diffs, root.scrollTop))]
+      const next = [...entries].map(([id, entry]) => {
+        const item = scroller.getItem(id)
+        delete entry.spaced
+        return entry.heading ? item : { ...make(id, entry, (item.version ?? 0) + 1), collapsed: item.collapsed }
+      })
+      scroller.setItems(next)
+      scroller.render()
+      if (root.scrollTop > 0) goToItem(here)
+    },
     refresh: () => {
       workers?.setRenderOptions({ lineDiffType: wordDiff() })
       scroller.setOptions({ ...scroller.options, ...appearance() })

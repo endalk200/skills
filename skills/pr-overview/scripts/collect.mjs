@@ -8,6 +8,7 @@ import { join, resolve } from "node:path"
 import { buffer } from "node:stream/consumers"
 import { setTimeout } from "node:timers/promises"
 import { parseArgs, promisify } from "node:util"
+import { findSpacing, piecesOf, rowsOf } from "./spacing.mjs"
 
 const fail = (message) => {
   console.error(message)
@@ -41,7 +42,7 @@ await mkdir(work, { recursive: true })
 
 const readGithub = async () => {
   const fields =
-    "number,title,body,state,isDraft,url,author,baseRefName,headRefName,baseRefOid,headRefOid,mergeable,reviewDecision,statusCheckRollup"
+    "number,title,body,state,isDraft,url,author,baseRefName,headRefName,baseRefOid,headRefOid,mergeable,reviewDecision,statusCheckRollup,closingIssuesReferences"
   const [view, visibility] = await Promise.all([
     run("gh", ["pr", "view", number, "-R", `${host}/${repo}`, "--json", fields]),
     run("gh", ["api", "--hostname", host, `repos/${repo}`, "--jq", ".visibility"]),
@@ -58,6 +59,7 @@ const readGithub = async () => {
     ...{ baseSha: pr.baseRefOid, headSha: pr.headRefOid },
     conflicts: pr.mergeable === "CONFLICTING",
     review: (pr.reviewDecision || "none").toLowerCase(),
+    closes: pr.closingIssuesReferences.map((issue) => ({ repo: `${issue.repository.owner.login}/${issue.repository.name}`, number: issue.number })),
     checks: {
       passed: checks.filter(({ result }) => ["success", "neutral", "skipped"].includes(result)).map((c) => c.name),
       failed: checks.filter(({ result }) => /fail|error|cancel|timed_out|action_required/.test(result)).map((c) => c.name),
@@ -79,6 +81,7 @@ const readGitlab = async () => {
     : []
   // Jobs can be unreadable, and a broken configuration fails without any. The pipeline then counts as one check.
   const jobs = pipeline && listed.length === 0 ? [{ name: "pipeline", status: pipeline.status }] : listed
+  const closes = await api(`/merge_requests/${number}/closes_issues`).catch(() => [])
   const approvals = await api(`/merge_requests/${number}/approvals`).catch(() => undefined)
   return {
     visibility: project.visibility ?? "unknown",
@@ -87,6 +90,7 @@ const readGitlab = async () => {
     ...{ baseSha: mr.diff_refs.base_sha, headSha: mr.diff_refs.head_sha },
     conflicts: mr.has_conflicts,
     review: approvals?.approved_by?.length ? "approved" : "none",
+    closes: closes.map((issue) => ({ repo: /^\/(.+?)\/-\//.exec(new URL(issue.web_url).pathname)[1], number: issue.iid })),
     checks: {
       passed: jobs.filter((job) => job.status === "success").map((job) => job.name),
       failed: jobs.filter((job) => job.status === "failed" && !job.allow_failure).map((job) => job.name),
@@ -151,6 +155,54 @@ const readDiscussion = async () => {
   ]
 }
 
+// The issues that the request names, because they say what it was meant to do. The description can name any repository, and
+// this computer can read private ones, so a public request only brings in what the public can read.
+const ISSUE_LIMIT = 5
+const ISSUE_LINK = github ? /^\/([^/]+\/[^/]+)\/issues\/(\d+)/ : /^\/(.+?)\/-\/(?:issues|work_items)\/(\d+)/
+const findIssues = ({ closes, title, body }) => {
+  const text = `${title}\n${body}`.replace(/<!--[^]*?-->|```[^]*?```|`[^`\n]*`/g, " ")
+  const linked = [...text.matchAll(/https?:\/\/[^\s)\]>"']+/g)].flatMap(([address]) => {
+    const url = URL.parse(address)
+    const [, place, issue] = (url?.host === host && ISSUE_LINK.exec(url.pathname)) || []
+    return issue ? [{ repo: place, number: +issue }] : []
+  })
+  const named = [...text.matchAll(/(?<![\w/&#-])((?:[\w.-]+\/)+[\w.-]+)?#(\d+)\b/g)].map(([, place = repo, issue]) => ({ repo: place, number: +issue }))
+  const all = [...closes, ...named, ...linked]
+  const name = (issue) => `${issue.repo}#${issue.number}`.toLowerCase()
+  return all.filter((issue, index) => all.findIndex((other) => name(other) === name(issue)) === index)
+}
+const readIssue = async (issue, isPublic) => {
+  const project = github ? `repos/${issue.repo}` : `projects/${encodeURIComponent(issue.repo)}`
+  const api = async (path) => JSON.parse(await run(github ? "gh" : "glab", ["api", "--hostname", host, `${project}${path}`]))
+  if (isPublic && issue.repo.toLowerCase() !== repo.toLowerCase() && (await api("")).visibility !== "public") return undefined
+  const entry = await api(`/issues/${issue.number}`)
+  // GitHub numbers pull requests together with issues.
+  if (entry.pull_request || (isPublic && entry.confidential)) return undefined
+  const place = `${project}/issues/${issue.number}`
+  // GitLab only shows comments to someone who is signed in.
+  const listed = await pages(github ? "gh" : "glab", `${place}/${github ? "comments" : "notes"}?per_page=100`).catch(() => {
+    console.warn(`The comments of ${issue.repo}#${issue.number} could not be read`)
+    return []
+  })
+  const comments = listed.filter((note) => !note.system && !(isPublic && (note.internal || note.confidential))).sort((a, b) => a.created_at.localeCompare(b.created_at))
+  return {
+    ...{ name: issue.repo.toLowerCase() === repo.toLowerCase() ? `#${issue.number}` : `${issue.repo}#${issue.number}`, title: entry.title },
+    ...{ url: entry.html_url ?? entry.web_url, state: entry.state === "opened" ? "open" : entry.state, body: (entry.body ?? entry.description ?? "").trim() },
+    comments: comments.map((comment) => ({ author: (comment.user ?? comment.author)?.login ?? comment.author?.username ?? "deleted user", body: comment.body })),
+  }
+}
+const readIssues = async (pr) => {
+  const found = findIssues(pr)
+  const read = await Promise.all(found.slice(0, ISSUE_LIMIT).map((issue) =>
+    readIssue(issue, pr.visibility === "public").catch(() => {
+      console.warn(`${issue.repo}#${issue.number} could not be read`)
+      return undefined
+    }),
+  ))
+  if (found.length > ISSUE_LIMIT) console.warn(`The request names ${found.length} issues or requests. Only the first ${ISSUE_LIMIT} were looked at.`)
+  return read.filter(Boolean)
+}
+
 const collectMedia = async (found) => {
   const saved = await Promise.all(found.map(async ({ alt, read }, index) => {
     try {
@@ -171,8 +223,9 @@ const collectMedia = async (found) => {
 await mkdir(join(work, "media"), { recursive: true })
 const readRequest = github ? readGithub() : readGitlab()
 const findMedia = github ? findGithubMedia() : readRequest.then(({ body }) => findGitlabMedia(body))
-const [pr, media, discussion] = await Promise.all([
+const [{ closes, ...pr }, issues, media, discussion] = await Promise.all([
   readRequest,
+  readRequest.then(readIssues),
   findMedia.then(collectMedia),
   readDiscussion().catch(({ stderr, message }) => {
     console.warn(`The discussion could not be read, so look at it on the page of the request: ${(stderr || message).trim()}`)
@@ -208,12 +261,13 @@ const files = sections.map((section, index) => {
   const hunks = bodies.map((text, at) => {
     const [, oldStart, oldLines = "1", newStart, newLines = "1"] = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(text)
     const lines = text.split("\n").slice(1)
-    return {
+    const hunk = {
       ...{ id: `${id}.${at + 1}`, text },
       ...{ oldStart: +oldStart, oldLines: +oldLines, newStart: +newStart, newLines: +newLines },
       additions: lines.filter((line) => line.startsWith("+")).length,
       deletions: lines.filter((line) => line.startsWith("-")).length,
     }
+    return { ...hunk, spacing: findSpacing(path, hunk) }
   })
   const sum = (key) => hunks.reduce((total, hunk) => total + hunk[key], 0)
   // The place of the file on the request's own diff page.
@@ -246,37 +300,49 @@ for (const file of changed) {
 
 // The diff as the agent reads it: every hunk under its id, every line with the number that an anchor uses. Minified code
 // and lockfiles have lines that would fill the agent's view on their own.
-const LINE_LIMIT = 400
-const shorten = (line) => (line.length > LINE_LIMIT ? `${line.slice(0, LINE_LIMIT)}… (${line.length - LINE_LIMIT} more characters)` : line)
+const shorten = (line, path) => {
+  // In a document, a long line is a paragraph to read.
+  const limit = /\.(mdx?|txt|rst|adoc)$/i.test(path) ? 4000 : 400
+  return line.length > limit ? `${line.slice(0, limit)}… (${line.length - limit} more characters, see repo/)` : line
+}
 const readable = files.map((file) => {
   const title = `=== ${file.id} ${file.path} (${file.status}${file.from ? ` from ${file.from}` : ""}, +${file.additions} -${file.deletions})`
   const hunks = file.hunks.map((hunk) => {
-    let before = hunk.oldStart
-    let after = hunk.newStart
-    const [header, ...lines] = hunk.text.replace(/\n$/, "").split("\n")
-    const numbered = lines.map(shorten).map((line) => {
-      if (line.startsWith("-")) return `old ${String(before++).padStart(5)} ${line}`
-      if (line.startsWith("+")) return `new ${String(after++).padStart(5)} ${line}`
-      if (line.startsWith("\\")) return `          ${line}`
-      before++
-      return `    ${String(after++).padStart(5)} ${line}`
-    })
-    return [`--- ${hunk.id} ${header}`, ...numbered].join("\n")
+    const rows = rowsOf(hunk, true)
+    const pieces = hunk.spacing ? piecesOf(rows) : [rows]
+    const hidden = hunk.additions + hunk.deletions - (hunk.spacing?.additions ?? 0) - (hunk.spacing?.deletions ?? 0)
+    const numbered = pieces.map((piece) => piece.flatMap(({ mark, text, before, after, spaced, end }) => {
+      const label = { "-": "old", "+": "new" }[mark] ?? (spaced ? " ~ " : "   ")
+      return [`${label} ${String(mark === "-" ? before : after).padStart(5)} ${mark}${shorten(text, file.path)}`, ...(end ? [`          ${end}`] : [])]
+    }).join("\n"))
+    const header = `--- ${hunk.id} ${hunk.text.slice(0, hunk.text.indexOf("\n"))}`
+    if (!hunk.spacing) return [header, ...numbered].join("\n")
+    return [`${header}\n(${hidden} of its changed lines only changed in spacing. They are left out, or marked with ~)`, numbered.join("\n...\n")].join("\n")
   })
   return [title, ...(hunks.length ? hunks : ["(no text changes: binary, mode, or pure rename)"])].join("\n")
 })
 
 const total = (key) => files.reduce((sum, file) => sum + file[key], 0)
-const request = { forge: github ? "github" : "gitlab", host, repo, ...pr, mergeBase, media, collectedAt: new Date().toISOString() }
+const request = { forge: github ? "github" : "gitlab", host, repo, ...pr, issues: issues.map(({ name, title, url, state }) => ({ name, title, url, state })), mergeBase, media, collectedAt: new Date().toISOString() }
 await Promise.all([
   writeFile(join(work, "request.json"), JSON.stringify(request, null, 2)),
   writeFile(join(work, "diff.json"), JSON.stringify(files)),
   writeFile(join(work, "discussion.txt"), comments.map(({ author, date, place, body }) => `=== ${author ?? "deleted user"}, ${date}${place ? `, ${place}` : ""}\n${body.trim()}\n`).join("\n")),
+  writeFile(join(work, "issues.txt"), issues.map(({ name, title, state, url, body, comments }) => [`=== ${name} ${title} (${state}, ${url})`, body, ...comments.map((comment) => `--- comment by ${comment.author}\n${comment.body.trim()}`)].join("\n\n") + "\n").join("\n")),
   writeFile(join(work, "diff.txt"), readable.join("\n\n") + "\n"),
 ])
 console.log(`${pr.title}\n${files.length} files, +${total("additions")} -${total("deletions")}, head ${pr.headSha.slice(0, 7)}, ${pr.visibility} repository\n`)
-for (const file of files) {
-  console.log(`${file.id.padEnd(5)}${`+${file.additions} -${file.deletions}`.padEnd(13)}${String(file.hunks.length).padStart(3)} hunks  ${file.path}`)
+const spacingOf = (file) => file.hunks.reduce((sum, { additions, deletions, spacing }) => sum + (spacing ? additions + deletions - spacing.additions - spacing.deletions : 0), 0)
+let line = 1
+console.log("The number after @ is the line of diff.txt where the file starts.")
+for (const [index, file] of files.entries()) {
+  const spacing = spacingOf(file)
+  console.log(`${file.id.padEnd(5)}${`+${file.additions} -${file.deletions}`.padEnd(13)}${String(file.hunks.length).padStart(3)} hunks  @${String(line).padEnd(6)} ${file.path}${spacing > 0 ? `  (${spacing} of these lines only changed in spacing)` : ""}`)
+  line += readable[index].split("\n").length + 1
 }
-if (media.length > 0) console.log(`\nAttached by the author, in the order of the description:\n${media.map(({ file, alt }) => `${file}  ${alt}`).join("\n")}`)
+if (media.length === 0) console.log("\nThe author attached no pictures or videos.")
+else console.log(`\nAttached by the author, in the order of the description:\n${media.map(({ file, alt }) => `${file}  ${alt}`).join("\n")}`)
+const quiet = files.reduce((sum, file) => sum + spacingOf(file), 0)
+if (quiet > 0) console.log(`\n${quiet} of the changed lines only changed in spacing. diff.txt leaves them out, and the page hides them until the reader asks.`)
+if (issues.length > 0) console.log(`\nIssues that the request names: ${join(work, "issues.txt")}\n${issues.map(({ name, title }) => `${name}  ${title}`).join("\n")}`)
 console.log(`\nDescription and checks: ${join(work, "request.json")}\nDiscussion, ${comments.length} entries: ${join(work, "discussion.txt")}\nDiff with ids:          ${join(work, "diff.txt")}\nCode at the head:       ${clone}`)

@@ -1,7 +1,7 @@
 import { excerptNode } from "./code.js"
 import { diagramNode } from "./diagrams.js"
 import { counts, enlarge, h, inline, link, plural, prose } from "./dom.js"
-import { ASKS, LEVELS, VERDICTS, attention, groups, isRead, linesIn, placeName, request, review, totals } from "./review.js"
+import { ANSWERS, ASKS, LEVELS, VERDICTS, attention, groups, isRead, linesIn, placeName, request, review, spacingLines, toRead, totals } from "./review.js"
 
 const section = (title, ...children) => h("section", {}, h("h2", {}, title), ...children)
 const facts = (rows) => h("dl", {}, rows.filter(([, value]) => value).map(([term, value]) => [h("dt", {}, term), h("dd", {}, value)]))
@@ -14,7 +14,7 @@ const checksText = ({ passed, failed, pending }) => {
 const REVIEWS = { approved: "Approved", changes_requested: "Changes requested", review_required: "Still needed" }
 
 const readingPlan = () => {
-  const all = linesIn(totals)
+  const all = linesIn(toRead)
   const rows = Object.keys(LEVELS)
     .map((level) => ({ level, lines: groups.filter((group) => group.level === level).reduce((total, group) => total + linesIn(group.size), 0) }))
     .filter(({ lines }) => lines > 0)
@@ -23,6 +23,7 @@ const readingPlan = () => {
     h("p", { class: "plan" }, close === 0 ? h("strong", {}, "No close reading needed") : [h("strong", {}, String(close)), ` of ${all} changed lines need close reading`]),
     h("div", { class: "bar", "aria-hidden": "true" }, rows.map(({ level, lines }) => h("i", { class: level, style: `flex:${lines}` }))),
     h("p", { class: "legend" }, rows.map(({ level, lines }) => h("span", { class: level }, `${lines} ${LEVELS[level].short}`))),
+    spacingLines > 0 && h("p", { class: "legend" }, `${plural(spacingLines, "more line")} only changed in spacing`),
   ]
 }
 
@@ -35,12 +36,14 @@ const hero = (go) => {
       inline(review.title, "h1"),
       review.title !== request.title && h("p", { class: "quiet" }, "Original title: ", request.title),
       prose(review.summary, "summary"),
+      review.background && h("details", {}, h("summary", {}, "New to this code? How it worked before"), prose(review.background)),
       h("button", { class: "primary", onclick: () => go(next.page) }, next.index === 0 ? "Start reading" : `Continue with ${next.index + 1}. ${next.title}`),
     ),
     h("aside", {},
       readingPlan(),
       facts([
         ["Status", state],
+        [request.issues?.length > 1 ? "Issues" : "Issue", request.issues?.length > 0 && h("ul", {}, request.issues.map(({ name, title, url }) => h("li", {}, link(url, `${name} ${title}`))))],
         ["Conflicts", request.state === "open" && request.conflicts && h("span", { class: "bad" }, "With the base branch")],
         ["Checks", checksText(request.checks)],
         ["Review", REVIEWS[request.review]],
@@ -75,14 +78,16 @@ export const overviewPage = ({ go, showPlace }) => {
     return h("div", { class: "excerpt" }, h("div", { class: "excerpt-head" }, h("code", {}, placeName(at)), code.cut && h("span", { class: "quiet" }, "first lines"), h("button", { class: "small", onclick: () => showPlace(at) }, "Open in the diff")), code.box)
   }
   const claims = review.claims ?? []
-  const { door, blastRadius, deploy } = review.danger ?? {}
+  const { door, blastRadius, notice, deploy } = review.danger ?? {}
   const how = review.diagrams?.length > 0 && section("How it works now", review.diagrams.map(diagramNode))
   const behavior = review.behavior?.length > 0 &&
     section("What behaves differently", h("ul", { class: "behavior" }, review.behavior.map(({ before, after }) => h("li", {}, h("p", {}, h("span", { class: "label" }, "Before"), inline(before)), h("p", {}, h("span", { class: "label" }, "Now"), inline(after))))))
-  const checked = claims.length > 0 &&
-    section("What the author says, checked", h("ul", { class: "claims" }, claims.map((claim) => h("li", {}, h("span", { class: `ask ${claim.verdict}` }, VERDICTS[claim.verdict]), h("div", {}, inline(claim.claim, "h3"), prose(claim.evidence), claim.at && place(claim.at))))))
-  const merging = (door || blastRadius || deploy) &&
-    section("Merging it", facts([["Undoing it", door && inline(door)], ["If it is wrong", blastRadius && inline(blastRadius)], ["To deploy", deploy && inline(deploy)]]))
+  const verdicts = (rows, names, text, className = "claims") =>
+    h("ul", { class: className }, rows.map((row) => h("li", {}, h("span", { class: `ask ${row.verdict}` }, names[row.verdict]), h("div", {}, inline(row[text], "h3"), prose(row.evidence), row.at && place(row.at)))))
+  const checked = claims.length > 0 && section("What the author says, checked", verdicts(claims, VERDICTS, "claim"))
+  const asked = review.asked?.length > 0 && section("What was asked for", verdicts(Object.keys(ANSWERS).flatMap((verdict) => review.asked.filter((row) => row.verdict === verdict)), ANSWERS, "what", "claims asked"))
+  const merging = (door || blastRadius || notice || deploy) &&
+    section("Merging it", facts([["Undoing it", door && inline(door)], ["If it is wrong", blastRadius && inline(blastRadius)], ["Noticing it", notice && inline(notice)], ["To deploy", deploy && inline(deploy)]]))
 
   const node = h("div", { class: "overview" },
     hero(go),
@@ -90,6 +95,7 @@ export const overviewPage = ({ go, showPlace }) => {
     attention.length > 0 &&
       section("Needs your attention", h("ol", { class: "attention" }, attention.map((item) => h("li", {}, h("div", { class: "point" }, h("span", { class: `ask ${item.ask}` }, ASKS[item.ask]), inline(item.title, "h3"), prose(item.body)), evidence(item.at))))),
     (how || behavior) && h("div", { class: how && behavior ? "pair" : "" }, how, behavior),
+    asked,
     section("The change, in reading order", h("ol", { class: "groups" }, groups.map((group) => groupRow(group, go)))),
     (checked || merging) && h("div", { class: checked && merging ? "pair" : "" }, checked, merging),
     descriptionSection(),

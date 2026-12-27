@@ -1,4 +1,5 @@
 import { processFile } from "@pierre/diffs"
+import { hunkText, piecesOf, rowsOf } from "../../../skills/pr-overview/scripts/spacing.mjs"
 import { request } from "./review.js"
 
 export const parsePatch = (file, hunks, name) => {
@@ -30,24 +31,23 @@ export const oldContent = (file) => {
   return [...old, ...lines.slice(at)].join("")
 }
 
-/** The lines of a hunk around an anchor, as a hunk of their own. */
-export const excerpt = (hunk, { line, end = line, side = "new" }, { around = 2, most = 16 } = {}) => {
-  let before = hunk.oldStart
-  let after = hunk.newStart
-  const rows = hunk.text.replace(/\n$/, "").split("\n").slice(1).filter((row) => !row.startsWith("\\")).map((text) => {
-    const row = { text, before, after }
-    if (text[0] !== "+") before++
-    if (text[0] !== "-") after++
-    return row
+/** The hunks as the reader sees them. Without its spacing changes, a hunk can fall apart into a few small ones, or vanish. */
+export const visibleHunks = (hunks, hideSpacing, isAnchored) =>
+  hunks.flatMap((hunk) => {
+    if (!hideSpacing || !hunk.spacing) return [hunk]
+    return piecesOf(rowsOf(hunk, true), (row) => isAnchored(hunk, row)).map((rows) => ({ text: hunkText(rows) }))
   })
-  const isAt = ({ text, before, after }, wanted) =>
-    side === "new" ? text[0] !== "-" && after === wanted : text[0] !== "+" && before === wanted
-  const first = line === undefined ? 0 : Math.max(0, rows.findIndex((row) => isAt(row, line)) - around)
-  const last = line === undefined ? most : rows.findIndex((row) => isAt(row, end)) + around + 1
-  const shown = rows.slice(first, Math.min(last, first + most))
-  const olds = shown.filter(({ text }) => text[0] !== "+").length
-  const news = shown.filter(({ text }) => text[0] !== "-").length
-  const start = (value, count) => (count === 0 ? value - 1 : value)
-  const header = `@@ -${start(shown[0].before, olds)},${olds} +${start(shown[0].after, news)},${news} @@`
-  return { text: `${[header, ...shown.map(({ text }) => text)].join("\n")}\n`, cut: last - first > most }
+
+/** Whether an anchor covers a line. A line without a change has a number on both sides. */
+export const isAt = ({ mark, before, after }, { line, end = line, side = "new" }) => {
+  const number = side === "new" ? after : before
+  return mark !== (side === "new" ? "-" : "+") && number >= line && number <= end
+}
+
+/** The lines of a hunk around an anchor, as a hunk of their own. */
+export const excerpt = (hunk, at, { around = 2, most = 16 } = {}) => {
+  const rows = rowsOf(hunk, true)
+  const first = at.line === undefined ? 0 : Math.max(0, rows.findIndex((row) => isAt(row, at)) - around)
+  const last = at.line === undefined ? most : rows.findLastIndex((row) => isAt(row, at)) + around + 1
+  return { text: hunkText(rows.slice(first, Math.min(last, first + most))), cut: last - first > most }
 }
