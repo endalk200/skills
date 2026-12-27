@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Create git commits using Conventional Commits. Use when the user asks to commit code, prepare a commit, write a commit message, or standardize commit history with conventional commit types, scopes, breaking-change markers, and safe git workflow checks.
+description: Use when the user asks to commit code or write a commit message.
 disable-model-invocation: false
 ---
 
